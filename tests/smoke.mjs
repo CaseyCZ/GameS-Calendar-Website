@@ -641,6 +641,40 @@ try {
 
   const suppressedSnapshot = dbModule.gameSnapshot(suppressedKey);
   assert.equal('epic' in (suppressedSnapshot?.prices || {}), false);
+
+  // Health probes and page-limited catalog calls must not overwrite each other.
+  const {config: gfnConfig} = await import('../games-api/src/config.js');
+  const gfn = await import('../games-api/src/providers/geforce-now.js');
+  const originalFetch = globalThis.fetch;
+  try {
+    let calls = 0, fail = false, repeat = false;
+    globalThis.fetch = async (url) => {
+      calls++;
+      if (fail) return new Response('Forbidden', {status:403});
+      const cursor = new URL(url).searchParams.get('query')?.includes('after:"next"');
+      const items = [{id:cursor?'two':'one',title:cursor?'Game Two':'Game One'}];
+      return Response.json({data:{apps:{items,pageInfo:{hasNextPage:!cursor||repeat,endCursor:'next'}}}});
+    };
+    const catalogKey = 'gfn:list:v2:'+gfnConfig.gfnCountry+':'+gfnConfig.gfnLanguage+':12';
+    const original = await gfn.list({force:true});
+    assert.equal(original.length,2);
+    assert.equal((await gfn.geforceNowProvider.health()).firstPageCount,1);
+    assert.deepEqual(dbModule.cacheGet(catalogKey),original);
+    assert.equal((await gfn.list({force:true,maxPages:1})).length,1);
+    assert.deepEqual(dbModule.cacheGet(catalogKey),original);
+    const before = calls;
+    assert.equal((await gfn.list()).length,2);
+    assert.equal(calls,before);
+    fail=true;
+    await assert.rejects(gfn.list({force:true}),/403/);
+    await assert.rejects(gfn.geforceNowProvider.health(),/403/);
+    assert.deepEqual(dbModule.cacheGet(catalogKey),original);
+    fail=false;repeat=true;
+    await assert.rejects(gfn.list({force:true}),/Repeated/);
+    assert.deepEqual(dbModule.cacheGet(catalogKey),original);
+  } finally {
+    globalThis.fetch=originalFetch;
+  }
 } finally {
   dbModule.db.close();
   rmSync(dbTempDir, { recursive:true, force:true });

@@ -100,3 +100,7 @@ Backend je určený pro Oracle Compute VM za Nginxem. Nginx může servírovat s
 Při `POST /api/enrich` se ukládá malý snapshot důležitých polí. Změna data vydání, předplatného, ceny nebo provider ID se zapíše do `change_history`. Díky tomu může frontend později zobrazit například **ODLOŽENO** nebo historii ceny bez ukládání celých odpovědí obchodů.
 
 Podrobné rozdělení endpointů na dokumentované / oficiální interní / HTML je v [`OFFICIAL-ENDPOINTS.md`](OFFICIAL-ENDPOINTS.md).
+
+### GeForce NOW – odolnost katalogu (7. 12. 2026)
+
+Živá kontrola NVIDIA na Oracle hlásí HTTP 403 a timeout záložního zdroje. Kontrola health nyní čte první stránku bez zápisu do katalogu. Cache rozlišuje limit stránek a novou verzi klíče, aby dříve přepsaný katalog nebyl považován za správný. Neplatné odpovědi, prázdný katalog a opakovaný kurzor nepřepisují uložená data. Limit stránek zůstává omezený a výsledek není tvrzením o úplnosti celého katalogu NVIDIA. Starý klíč není mazán; zastaralá data se nevydávají za živé výsledky. Regresní test se simulovanou odpovědí ověřuje oddělení health a katalogu, odlišné limity a zachování cache při chybě. Dostupnost externích endpointů není touto změnou obnovena; žádný nový neověřený zdroj, proxy, účet ani placená služba. Podklady Agency Roster Backend Node a Security Auditor v3.

@@ -74,23 +74,42 @@ function normalizeGfn(item) {
   });
 }
 
+function readPage(payload) {
+  const apps = payload?.data?.apps || payload?.apps;
+  if (payload?.errors?.length || !Array.isArray(apps?.items) ||
+      typeof apps.pageInfo?.hasNextPage !== 'boolean') {
+    throw new Error('Unexpected GeForce NOW catalog response');
+  }
+  if (apps.pageInfo.hasNextPage &&
+      (!apps.items.length || typeof apps.pageInfo.endCursor !== 'string' || !apps.pageInfo.endCursor)) {
+    throw new Error('Invalid GeForce NOW catalog pagination');
+  }
+  return apps;
+}
+
 export async function list({ force = false, maxPages = 12 } = {}) {
-  const key = `gfn:list:${config.gfnCountry}:${config.gfnLanguage}`;
+  if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 30) {
+    throw new Error('Invalid GeForce NOW page limit');
+  }
+  // Old shared key may have been overwritten by a health probe.
+  const key = `gfn:list:v2:${config.gfnCountry}:${config.gfnLanguage}:${maxPages}`;
   if (!force) {
     const cached = cacheGet(key);
-    if (cached) return cached;
+    if (Array.isArray(cached) && cached.length) return cached;
   }
   const items = [];
+  const cursors = new Set(['']);
   let after = '';
   for (let page = 0; page < maxPages; page += 1) {
-    const payload = await fetchPage(after);
-    const apps = payload?.data?.apps || payload?.apps;
-    if (!apps) throw new Error('Unexpected GeForce NOW catalog response');
-    items.push(...(apps.items || []));
-    if (!apps.pageInfo?.hasNextPage || !apps.pageInfo?.endCursor || !(apps.items || []).length) break;
+    const apps = readPage(await fetchPage(after));
+    items.push(...apps.items);
+    if (!apps.pageInfo.hasNextPage) break;
     after = apps.pageInfo.endCursor;
+    if (cursors.has(after)) throw new Error('Repeated GeForce NOW catalog cursor');
+    cursors.add(after);
   }
   const normalized = items.map(normalizeGfn).filter(item => item?.title);
+  if (!normalized.length) throw new Error('Empty GeForce NOW catalog');
   return cachePut(key, 'geforceNow', normalized, config.ttl.gfn);
 }
 
@@ -111,7 +130,9 @@ export const geforceNowProvider = {
   list,
   search,
   health: async () => {
-    const all = await list({ force: true, maxPages: 1 });
+    // Health probes check the live first page without touching any catalog cache.
+    const apps = readPage(await fetchPage());
+    const all = apps.items.map(normalizeGfn).filter(item => item?.title);
     return {
       ok: all.length > 0,
       firstPageCount: all.length,
