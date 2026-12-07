@@ -1,6 +1,7 @@
 import { saveHealth } from '../src/db.js';
 import { providers } from '../src/providers/index.js';
 import { storefrontTitleScore, titleScore } from '../src/lib/normalize.js';
+import { isMicrosoftBasePriceOffer } from '../src/lib/microsoft-pricing.js';
 
 let failed = 0;
 for (const provider of Object.values(providers)) {
@@ -250,22 +251,23 @@ try {
   const parentId = '9NL3WWNZLZZN';
   const parent = await providers.microsoft.product(parentId, { force: true });
   const searched = (await providers.microsoft.search(query, { force: true, limit: 5 }))[0] || null;
-  const parentPrice = Number(parent?.price?.current);
-  const searchPrice = Number(searched?.price?.current);
+  // The storefront can replace an offer ID or change its price without breaking the integration.
+  const sourceId = String(parent?.rawHints?.xboxPriceProductId || '').toUpperCase();
+  const searchId = String(searched?.providerId || '').toUpperCase();
+  const validSourceId = /^[A-Z0-9]{10,16}$/.test(sourceId);
+  const source = !validSourceId ? null
+    : sourceId === searchId ? searched
+    : sourceId === parentId ? parent
+    : await providers.microsoft.product(sourceId, { force: true });
   const parentOk = Boolean(
-    parent
-    && String(parent?.providerId || '').toUpperCase() === parentId
-    && Math.abs(parentPrice - 2009) < 0.01
-    && String(parent?.rawHints?.xboxPriceProductId || '').toUpperCase() === '9P3H4968GRSM'
-    && parent?.rawHints?.xboxPriceFallback === 'search-edition'
+    String(parent?.providerId || '').toUpperCase() === parentId
+    && isMicrosoftBasePriceOffer(query, parent)
+    && String(source?.providerId || '').toUpperCase() === sourceId
+    && isMicrosoftBasePriceOffer(query, source)
+    && Math.abs(parent.price.current - source.price.current) < 0.01
+    && (sourceId === parentId || ['search-edition','page-edition-text',undefined].includes(parent?.rawHints?.xboxPriceFallback))
   );
-  const searchOk = Boolean(
-    searched
-    && String(searched?.providerId || '').toUpperCase() === '9P3H4968GRSM'
-    && Math.abs(searchPrice - 2009) < 0.01
-    && !/ultimate|deluxe|premium/i.test(String(searched?.title || ''))
-    && /^https:\/\/www\.xbox\.com\//i.test(String(searched?.storeUrl || ''))
-  );
+  const searchOk = isMicrosoftBasePriceOffer(query, searched);
   const ok = parentOk && searchOk;
   console.log((ok ? '✅' : '❌') + ' microsoft GTA VI edition price fallback probe', {
     parent:{
@@ -273,6 +275,8 @@ try {
       title:parent?.title || null,
       price:parent?.price || null,
       priceFallback:parent?.rawHints?.xboxPriceFallback || null,
+      priceProductId:sourceId || null,
+      sourcePrice:source?.price?.current ?? null,
       storeUrl:parent?.storeUrl || null
     },
     search:{

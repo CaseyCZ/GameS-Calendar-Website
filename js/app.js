@@ -1873,7 +1873,13 @@ async function init() {
 
   setInterval(() => { if (state.dataset) renderGames(); }, 60_000);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').then(async () => {
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(async registration => {
+      // Check for updates when returning to the app; do not interrupt an open detail or form.
+      const checkUpdate = () => registration.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') checkUpdate();
+      });
+      checkUpdate();
       renderNotificationButton();
       if (localStorage.getItem(NOTIFY_KEY) === '1' && Notification.permission === 'granted') {
         await syncPushSubscription();

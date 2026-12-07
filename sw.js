@@ -1,5 +1,5 @@
 importScripts('./version.js');
-const VERSION = `games-calendar-v${globalThis.GAMES_APP_VERSION || '3.12.27'}`;
+const VERSION = `games-calendar-v${globalThis.GAMES_APP_VERSION || '3.12.28'}`;
 const SHELL_CACHE = `${VERSION}-shell`;
 const DATA_CACHE = `${VERSION}-data`;
 const SHELL = [
@@ -42,13 +42,13 @@ const SHELL = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(SHELL_CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(SHELL_CACHE).then(cache => cache.addAll(SHELL.map(asset => new Request(new URL(asset, self.location.href), { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter(name => ![SHELL_CACHE, DATA_CACHE].includes(name)).map(name => caches.delete(name)));
+    await Promise.all(names.filter(name => /^games-calendar-v.*-(shell|data)$/.test(name) && ![SHELL_CACHE, DATA_CACHE].includes(name)).map(name => caches.delete(name)));
     await self.clients.claim();
   })());
 });
@@ -57,7 +57,7 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || !url.href.startsWith(self.registration.scope)) return;
   // API data must stay fresh and must never enter the static shell cache.
   if (url.pathname.startsWith('/games-api/') || url.pathname.startsWith('/api/') || url.pathname === '/games-health') return;
 
@@ -70,7 +70,12 @@ self.addEventListener('fetch', event => {
   }
 
   const isShellAsset = SHELL.some(asset => new URL(asset, self.location.href).pathname === url.pathname);
-  event.respondWith(isShellAsset ? cacheFirst(request) : staleWhileRevalidate(request));
+  // Revalidate the web shell on each online visit, including unchanged-version deployments.
+  if (request.mode === 'navigate' || isShellAsset || ['script','style','manifest'].includes(request.destination)) {
+    event.respondWith(freshShell(request));
+  } else {
+    event.respondWith(staleWhileRevalidate(request));
+  }
 });
 
 self.addEventListener('notificationclick', event => {
@@ -124,11 +129,20 @@ async function staleWhileRevalidate(request) {
   return cached || (await network) || Response.error();
 }
 
-async function cacheFirst(request) {
+async function freshShell(request) {
   const cache = await caches.open(SHELL_CACHE);
-  const cached = await cache.match(request);
-  if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
-  return response;
+  try {
+    const response = await fetch(request, { cache: 'no-cache' });
+    if (response.ok) {
+      await cache.put(request, response.clone()).catch(() => {});
+      return response;
+    }
+    // A real 4xx must not be hidden by an old cached page.
+    if (response.status < 500) return response;
+    return (await cache.match(request)) || response;
+  } catch {
+    return (await cache.match(request))
+      || (request.mode === 'navigate' && await cache.match(new URL('./', self.location.href)))
+      || Response.error();
+  }
 }

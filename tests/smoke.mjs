@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { flattenReleases, normalizePayload, platformGroup, releaseBounds } from '../js/data.js';
 import { formatLivePrice } from '../js/ui.js';
 import { normalizeTitle, storefrontTitleScore, titleQueryVariants, titleScore } from '../games-api/src/lib/normalize.js';
-import { consolidateMicrosoftSearch, microsoftPagePriceForTitle, microsoftPriceOf } from '../games-api/src/lib/microsoft-pricing.js';
+import { consolidateMicrosoftSearch, microsoftPagePriceForTitle, microsoftPriceOf, isMicrosoftBasePriceOffer } from '../games-api/src/lib/microsoft-pricing.js';
 import { epicIsGameOffer, epicPriceOf, epicStoreUrlOf } from '../games-api/src/lib/epic-store.js';
 import { historyValuesEqual, normalizeHistoryValue } from '../games-api/src/lib/history.js';
 import { calendarInternals } from '../games-api/src/lib/calendar.js';
@@ -35,6 +35,19 @@ const gtaXboxPagePrice = microsoftPagePriceForTitle(
 );
 assert.equal(gtaXboxPagePrice?.currency, 'CZK');
 assert.equal(gtaXboxPagePrice?.current, 2009);
+const gtaOffer = {providerId:'9NP019G7NZXT',title:'Grand Theft Auto VI',storeUrl:'https://www.xbox.com/cs-cz/games/store/grand-theft-auto-vi/9NP019G7NZXT',price:{current:2009,currency:'CZK',offerTitle:'Grand Theft Auto VI',purchasable:true}};
+assert.equal(isMicrosoftBasePriceOffer('Grand Theft Auto VI',gtaOffer),true);
+assert.equal(isMicrosoftBasePriceOffer('Grand Theft Auto VI',{...gtaOffer,price:{...gtaOffer.price,current:1899}}),true);
+for(const invalid of [
+  {...gtaOffer,title:'Grand Theft Auto VI Ultimate Edition'},
+  {...gtaOffer,title:'Grand Theft Auto V'},
+  {...gtaOffer,price:{...gtaOffer.price,offerTitle:'Grand Theft Auto VI Deluxe Edition'}},
+  {...gtaOffer,price:{...gtaOffer.price,current:0}},
+  {...gtaOffer,price:{...gtaOffer.price,currency:'USD'}},
+  {...gtaOffer,price:{...gtaOffer.price,purchasable:false}},
+  {...gtaOffer,providerId:'9P3H4968GRSM'},
+  {...gtaOffer,storeUrl:'https://example.com/games/store/9NP019G7NZXT'}
+]) assert.equal(isMicrosoftBasePriceOffer('Grand Theft Auto VI',invalid),false);
 
 
 assert.equal(subscriptionHelpers.normalizeTitle('Final Fantasy XVI™'), 'final fantasy 16');
@@ -573,6 +586,11 @@ assert.equal(rootPackage.version, releaseVersion);
 assert.equal(rootLock.version, releaseVersion);
 assert.equal(rootLock.packages?.['']?.version, releaseVersion);
 assert.equal(swSource.includes(`globalThis.GAMES_APP_VERSION || '${releaseVersion}'`), true);
+assert.ok(swSource.includes("request.mode === 'navigate' || isShellAsset"));
+assert.ok(swSource.includes("fetch(request, { cache: 'no-cache' })"));
+assert.ok(swSource.includes("self.registration.scope"));
+assert.ok(swSource.includes("async function freshShell(request)"));
+assert.ok(!swSource.includes('async function cacheFirst('));
 assert.equal(serverSource.includes('url: `./?${query}`'), true);
 
 const dbTempDir = mkdtempSync(join(tmpdir(), 'games-api-smoke-'));

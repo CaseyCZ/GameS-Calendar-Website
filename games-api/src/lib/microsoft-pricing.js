@@ -1,4 +1,4 @@
-import { cleanText, storefrontTitleScore, titleScore } from './normalize.js';
+import { cleanText, normalizeTitle, storefrontTitleScore, titleScore } from './normalize.js';
 
 function availabilityActions(availability = {}) {
   return (availability.Actions || availability.actions || [])
@@ -213,4 +213,23 @@ export function consolidateMicrosoftSearch(query, items = []) {
 
   const rest = related.filter(item => item !== primary);
   return [primary, ...rest];
+}
+
+// Live audit of a paid base-game offer. Product IDs and prices are not constants.
+export function isMicrosoftBasePriceOffer(query, item, currency = 'CZK') {
+  const id = String(item?.providerId || '').toUpperCase();
+  const baseTitle = title => normalizeTitle(cleanText(title).replace(/\bpre[- ]?order\b/gi, ''));
+  const wanted = baseTitle(query);
+  if (!wanted || !/^[A-Z0-9]{10,16}$/.test(id) || !isFullGameOffer(item) || isPremiumEdition(item)
+      || baseTitle(item.title) !== wanted || item.price?.currency !== currency
+      || item.price?.isFree === true || item.price?.purchasable === false
+      || typeof item.price?.current !== 'number' || !Number.isFinite(item.price.current) || item.price.current <= 0) return false;
+  const offerTitle = item.price.offerTitle || item.rawHints?.xboxPriceOfferTitle;
+  if (offerTitle && (baseTitle(offerTitle) !== wanted || isPremiumEdition({title:offerTitle}) || !isFullGameOffer({title:offerTitle}))) return false;
+  try {
+    const url = new URL(item.storeUrl);
+    const parts = url.pathname.split('/').filter(Boolean);
+    return url.protocol === 'https:' && url.hostname === 'www.xbox.com' && !url.username && !url.password
+      && parts.includes('store') && parts.at(-1)?.toUpperCase() === id;
+  } catch { return false; }
 }
