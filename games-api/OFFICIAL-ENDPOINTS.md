@@ -20,7 +20,7 @@ GameS API volá pouze služby a webové endpointy provozované přímo platformo
 | Nintendo eShop | `https://ec.nintendo.com/api/<country>/<lang>/search/<list>` | oficiální interní | ne | `sales`, `new`, `ranking` katalogy |
 | Nintendo eShop | `https://api.ec.nintendo.com/v1/price` | oficiální interní | ne | regionální cena dle title ID |
 | Nintendo | `https://www.nintendo.com/<region>/store/products/...` | oficiální HTML | ne | popis, release, publisher/developer, systém, média |
-| GeForce NOW | `https://api-prod.nvidia.com/services/gfngames/v1/gameList` | oficiální interní | ne | katalog, stores, play type, membership tier, media |
+| GeForce NOW | `https://games.geforce.com/graphql` | oficiální interní | veřejný NV-Client-ID | katalog, stores, media |
 
 ## Xbox / Microsoft
 
@@ -74,7 +74,7 @@ Nintendo nemá v této integraci jeden spolehlivý veřejný full-text katalog p
 
 ## GeForce NOW
 
-`gameList` očekává raw GraphQL document jako POST body, nikoli `{ "query": ... }` envelope. Pagination používá `pageInfo.endCursor` a `hasNextPage`.
+Od 7. 12. 2026 používáme POST JSON `{ query, variables }` na `games.geforce.com/graphql` s veřejným `NV-Client-ID` z konfigurace NVIDIA webového klienta. Na Oracle ověřen jednoduchý dotaz HTTP 200 (5 her). Stránkování používá nejvýše 750 položek a `pageInfo.endCursor` / `hasNextPage`; health čte 5 položek a nezapisuje katalog. Starší fallback gameList byl odstraněn, protože neodpovídal. Nejde o garantované veřejné API a identifikátor se může změnit.
 
 ## Health policy
 

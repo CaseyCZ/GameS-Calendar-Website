@@ -648,14 +648,22 @@ try {
   const originalFetch = globalThis.fetch;
   try {
     let calls = 0, fail = false, repeat = false;
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, options) => {
       calls++;
+      assert.equal(String(url),'https://games.geforce.com/graphql');
+      assert.equal(options.method,'POST');
+      assert.equal(options.headers['NV-Client-ID'],'ec7e38d4-03af-4b58-b131-cfb0495903ab');
+      assert.equal(options.headers['content-type'],'application/json');
+      assert.equal(options.redirect,'error');
+      const body=JSON.parse(options.body);
+      assert.match(body.query,/first:(750|5) after:\$after/);
+      assert.ok(body.variables.after===null||body.variables.after==='next');
       if (fail) return new Response('Forbidden', {status:403});
-      const cursor = new URL(url).searchParams.get('query')?.includes('after:"next"');
+      const cursor = body.variables.after==='next';
       const items = [{id:cursor?'two':'one',title:cursor?'Game Two':'Game One'}];
       return Response.json({data:{apps:{items,pageInfo:{hasNextPage:!cursor||repeat,endCursor:'next'}}}});
     };
-    const catalogKey = 'gfn:list:v2:'+gfnConfig.gfnCountry+':'+gfnConfig.gfnLanguage+':12';
+    const catalogKey = 'gfn:list:v3:'+gfnConfig.gfnCountry+':'+gfnConfig.gfnLanguage+':12';
     const original = await gfn.list({force:true});
     assert.equal(original.length,2);
     assert.equal((await gfn.geforceNowProvider.health()).firstPageCount,1);

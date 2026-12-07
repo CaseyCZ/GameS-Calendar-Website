@@ -4,41 +4,29 @@ import { fetchJson } from '../lib/http.js';
 import { canonicalGame, titleScore, uniq } from '../lib/normalize.js';
 
 const PRIMARY_ENDPOINT = 'https://games.geforce.com/graphql';
-const FALLBACK_ENDPOINT = 'https://api-prod.nvidia.com/services/gfngames/v1/gameList';
+// Public web-client identifier from NVIDIA's published mall/shared/assets/config/config.json.
+// This is not a user credential or a documented third-party API key.
+const PUBLIC_CLIENT_ID = 'ec7e38d4-03af-4b58-b131-cfb0495903ab';
+const PAGE_SIZE = 750;
 
-function query(after = '') {
-  return `{ apps(country:${JSON.stringify(config.gfnCountry)} language:${JSON.stringify(config.gfnLanguage)} after:${JSON.stringify(after || '')}) { numberReturned pageInfo { endCursor hasNextPage } items { id cmsId title sortName type images { GAME_BOX_ART KEY_ART HERO_IMAGE TV_BANNER GAME_ICON GAME_LOGO } variants { id title appStore publisherName osType storeId shortName storeUrl gfn { releaseDate status } } } } }`;
+function query(first = PAGE_SIZE) {
+  return `query($after: String) { apps(country:${JSON.stringify(config.gfnCountry)} language:${JSON.stringify(config.gfnLanguage)} first:${first} after:$after) { pageInfo { endCursor hasNextPage } items { id cmsId title sortName type images { GAME_BOX_ART KEY_ART HERO_IMAGE TV_BANNER GAME_ICON GAME_LOGO } variants { id title appStore publisherName osType storeId shortName storeUrl gfn { releaseDate status } } } } }`;
 }
 
-async function fetchPage(after = '') {
-  const graph = query(after);
-  const primary = new URL(PRIMARY_ENDPOINT);
-  primary.searchParams.set('requestType', 'apps');
-  primary.searchParams.set('query', graph);
-
-  try {
-    return await fetchJson(primary, { attempts: 1, timeoutMs: 12_000 });
-  } catch (primaryError) {
-    try {
-      return await fetchJson(FALLBACK_ENDPOINT, {
-        method: 'POST',
-        attempts: 1,
-        timeoutMs: 12_000,
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json',
-          'nv-browser-type': 'CHROME',
-          'nv-client-streamer': 'WEBRTC',
-          'nv-client-type': 'BROWSER',
-          'nv-device-os': 'LINUX',
-          'nv-device-type': 'DESKTOP'
-        },
-        body: graph
-      });
-    } catch (fallbackError) {
-      throw new Error(`GeForce NOW primary failed: ${primaryError?.message || primaryError}; fallback failed: ${fallbackError?.message || fallbackError}`);
-    }
-  }
+async function fetchPage(after = null, first = PAGE_SIZE) {
+  const graph = query(first);
+  return fetchJson(PRIMARY_ENDPOINT, {
+    method: 'POST',
+    attempts: 1,
+    timeoutMs: 25_000,
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      'NV-Client-ID': PUBLIC_CLIENT_ID
+    },
+    body: JSON.stringify({ query: graph, variables: { after } })
+  });
 }
 
 function normalizeGfn(item) {
@@ -92,14 +80,14 @@ export async function list({ force = false, maxPages = 12 } = {}) {
     throw new Error('Invalid GeForce NOW page limit');
   }
   // Old shared key may have been overwritten by a health probe.
-  const key = `gfn:list:v2:${config.gfnCountry}:${config.gfnLanguage}:${maxPages}`;
+  const key = `gfn:list:v3:${config.gfnCountry}:${config.gfnLanguage}:${maxPages}`;
   if (!force) {
     const cached = cacheGet(key);
     if (Array.isArray(cached) && cached.length) return cached;
   }
   const items = [];
-  const cursors = new Set(['']);
-  let after = '';
+  const cursors = new Set();
+  let after = null;
   for (let page = 0; page < maxPages; page += 1) {
     const apps = readPage(await fetchPage(after));
     items.push(...apps.items);
@@ -131,13 +119,12 @@ export const geforceNowProvider = {
   search,
   health: async () => {
     // Health probes check the live first page without touching any catalog cache.
-    const apps = readPage(await fetchPage());
+    const apps = readPage(await fetchPage(null, 5));
     const all = apps.items.map(normalizeGfn).filter(item => item?.title);
     return {
       ok: all.length > 0,
       firstPageCount: all.length,
-      endpoint: PRIMARY_ENDPOINT,
-      fallbackEndpoint: FALLBACK_ENDPOINT
+      endpoint: PRIMARY_ENDPOINT
     };
   }
 };
